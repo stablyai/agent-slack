@@ -279,6 +279,22 @@ While safe mode is active:
 
 The env var accepts `1`, `true`, `yes`, or `on` (case-insensitive); anything else leaves safe mode off.
 
+### Message footer (small print on every send)
+
+Set a footer once and `message send` / `message edit` append it as a small-print context block, for example to mark messages an agent sent.
+
+```bash
+export AGENT_SLACK_FOOTER='🤖 Sent by an agent'
+
+agent-slack message send "#general" "Deploy finished"
+agent-slack message send "#general" "No footer this time" --no-footer
+```
+
+- The footer is raw mrkdwn, so links work: `<https://example.com/run/42|run 42>`.
+- A plain-text message is sent as one mrkdwn section block so the context block can follow it. Text longer than one section (3,000 characters) and `--attach` file comments, which take no blocks, get the footer as their last line instead.
+- `message compose` and `message draft` are not covered: a human reviews and sends those.
+- Slack does not show "(edited)" on edits that send blocks, which includes edits with a footer.
+
 ### Reply, edit, delete, and react
 
 ```bash

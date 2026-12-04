@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,22 @@ import {
   resolveSchedulePostAt,
 } from "../src/slack/scheduled-messages.ts";
 import { withEnvironment } from "./helpers/environment.ts";
+
+// Keep these tests independent of a footer configured in the developer's shell.
+const FOOTER_ENV_NAMES = ["AGENT_SLACK_FOOTER"] as const;
+const savedFooterEnv = new Map(FOOTER_ENV_NAMES.map((name) => [name, process.env[name]] as const));
+beforeAll(() => {
+  for (const name of FOOTER_ENV_NAMES) {
+    delete process.env[name];
+  }
+});
+afterAll(() => {
+  for (const [name, value] of savedFooterEnv) {
+    if (value !== undefined) {
+      process.env[name] = value;
+    }
+  }
+});
 
 function createContext(
   calls: { method: string; params: Record<string, unknown> }[],
@@ -1148,5 +1164,135 @@ describe("editMessage", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.method).toBe("chat.update");
     expect(calls[0]?.params.blocks).toEqual(blocks);
+  });
+});
+
+describe("message footer", () => {
+  const footer = "🤖 Sent by <codex://threads/abc|Codex>";
+  const footerBlock = { type: "context", elements: [{ type: "mrkdwn", text: footer }] };
+
+  test("appends AGENT_SLACK_FOOTER as a context block to a plain-text send", async () => {
+    const calls: { method: string; params: Record<string, unknown> }[] = [];
+    await withEnvironment({ AGENT_SLACK_FOOTER: footer }, () =>
+      sendMessage({
+        ctx: createContext(calls),
+        targetInput: "C12345678",
+        text: "hello",
+        options: { workspace: "https://workspace.slack.com" },
+      }),
+    );
+
+    expect(calls).toEqual([
+      {
+        method: "chat.postMessage",
+        params: {
+          channel: "C12345678",
+          text: `hello\n${footer}`,
+          thread_ts: undefined,
+          blocks: [
+            { type: "section", text: { type: "mrkdwn", text: "hello" }, expand: true },
+            footerBlock,
+          ],
+        },
+      },
+    ]);
+  });
+
+  test("keeps rich-text list blocks and adds the context block after them", async () => {
+    const calls: { method: string; params: Record<string, unknown> }[] = [];
+    await withEnvironment({ AGENT_SLACK_FOOTER: footer }, () =>
+      sendMessage({
+        ctx: createContext(calls),
+        targetInput: "C12345678",
+        text: "Plan:\n- one\n- two",
+        options: { workspace: "https://workspace.slack.com" },
+      }),
+    );
+
+    const blocks = calls[0]?.params.blocks as Record<string, unknown>[];
+    expect(blocks.map((b) => b.type)).toEqual(["rich_text", "context"]);
+    expect(blocks[1]).toEqual(footerBlock);
+  });
+
+  test("--no-footer sends exactly what it would without a footer", async () => {
+    const calls: { method: string; params: Record<string, unknown> }[] = [];
+    await withEnvironment({ AGENT_SLACK_FOOTER: footer }, () =>
+      sendMessage({
+        ctx: createContext(calls),
+        targetInput: "C12345678",
+        text: "hello",
+        options: { workspace: "https://workspace.slack.com", footer: false },
+      }),
+    );
+
+    expect(calls[0]?.params).toEqual({ channel: "C12345678", text: "hello", thread_ts: undefined });
+  });
+
+  test("puts the footer in the file comment when attaching files", async () => {
+    const calls: { method: string; params: Record<string, unknown> }[] = [];
+    const dir = await mkdtemp(join(tmpdir(), "agent-slack-footer-test-"));
+    const filePath = join(dir, "report.md");
+    await writeFile(filePath, "# report");
+    globalThis.fetch = mock(async () => new Response("ok", { status: 200 })) as never;
+
+    try {
+      await withEnvironment({ AGENT_SLACK_FOOTER: footer }, () =>
+        sendMessage({
+          ctx: createContext(calls),
+          targetInput: "C12345678",
+          text: "see attached",
+          options: { workspace: "https://workspace.slack.com", attach: [filePath] },
+        }),
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+
+    const complete = calls.find((c) => c.method === "files.completeUploadExternal");
+    expect(complete?.params.initial_comment).toBe(`see attached\n${footer}`);
+  });
+
+  test("an edit with a footer replaces the message blocks", async () => {
+    const calls: { method: string; params: Record<string, unknown> }[] = [];
+    await withEnvironment({ AGENT_SLACK_FOOTER: footer }, () =>
+      editMessage({
+        ctx: createContext(calls),
+        targetInput: "C12345678",
+        text: "updated",
+        options: { workspace: "https://workspace.slack.com", ts: "1770165109.628379" },
+      }),
+    );
+
+    expect(calls[0]?.params).toEqual({
+      channel: "C12345678",
+      ts: "1770165109.628379",
+      text: `updated\n${footer}`,
+      blocks: [
+        { type: "section", text: { type: "mrkdwn", text: "updated" }, expand: true },
+        footerBlock,
+      ],
+    });
+  });
+
+  test("an edit with --no-footer sends text only, which drops the old footer", async () => {
+    const calls: { method: string; params: Record<string, unknown> }[] = [];
+    await withEnvironment({ AGENT_SLACK_FOOTER: footer }, () =>
+      editMessage({
+        ctx: createContext(calls),
+        targetInput: "C12345678",
+        text: "updated",
+        options: {
+          workspace: "https://workspace.slack.com",
+          ts: "1770165109.628379",
+          footer: false,
+        },
+      }),
+    );
+
+    expect(calls[0]?.params).toEqual({
+      channel: "C12345678",
+      ts: "1770165109.628379",
+      text: "updated",
+    });
   });
 });

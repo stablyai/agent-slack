@@ -6,6 +6,7 @@ import { resolveChannelId, openDmChannel } from "../slack/channels.ts";
 import { normalizeSlackReactionName } from "../slack/emoji.ts";
 import { warnOnTruncatedSlackUrl } from "./message-url-warning.ts";
 import { textToRichTextBlocks } from "../slack/rich-text.ts";
+import { applyFooter, resolveFooter } from "../slack/footer.ts";
 import { formatOutboundSlackText } from "../slack/format-outbound.ts";
 import type { SlackApiClient } from "../slack/client.ts";
 import { uploadLocalFileToSlack } from "../slack/upload.ts";
@@ -117,6 +118,7 @@ export async function sendMessage(input: {
     schedule?: string;
     scheduleIn?: string;
     unfurl?: boolean;
+    footer?: boolean;
   };
 }): Promise<Record<string, unknown>> {
   const target = parseMsgTarget(String(input.targetInput));
@@ -135,12 +137,16 @@ export async function sendMessage(input: {
       "--no-unfurl cannot be combined with --attach (Slack file uploads do not accept unfurl parameters).",
     );
   }
-  const formattedText = formatOutboundSlackText(input.text);
-  const blocks = input.options.blocks
-    ? loadBlocksFromPath(input.options.blocks)
-    : input.text
-      ? textToRichTextBlocks(input.text)
-      : null;
+  const { text: formattedText, blocks } = applyFooter({
+    text: formatOutboundSlackText(input.text),
+    blocks: input.options.blocks
+      ? loadBlocksFromPath(input.options.blocks)
+      : input.text
+        ? textToRichTextBlocks(input.text)
+        : null,
+    footer: resolveFooter({ enabled: input.options.footer !== false }),
+    blocksSupported: attachPaths.length === 0,
+  });
 
   if (target.kind === "url") {
     const { ref } = target;
@@ -323,7 +329,7 @@ export async function editMessage(input: {
   ctx: CliContext;
   targetInput: string;
   text: string;
-  options: { workspace?: string; ts?: string; blocks?: string };
+  options: { workspace?: string; ts?: string; blocks?: string; footer?: boolean };
 }): Promise<Record<string, unknown>> {
   const target = parseMsgTarget(String(input.targetInput));
   if (target.kind === "user") {
@@ -332,12 +338,16 @@ export async function editMessage(input: {
     );
   }
   const workspaceUrl = input.ctx.effectiveWorkspaceUrl(input.options.workspace);
-  const formattedText = formatOutboundSlackText(input.text);
-  const blocks = input.options.blocks
-    ? loadBlocksFromPath(input.options.blocks)
-    : input.text
-      ? textToRichTextBlocks(input.text)
-      : null;
+  const { text: formattedText, blocks } = applyFooter({
+    text: formatOutboundSlackText(input.text),
+    blocks: input.options.blocks
+      ? loadBlocksFromPath(input.options.blocks)
+      : input.text
+        ? textToRichTextBlocks(input.text)
+        : null,
+    footer: resolveFooter({ enabled: input.options.footer !== false }),
+    blocksSupported: true,
+  });
 
   await input.ctx.withAutoRefresh({
     workspaceUrl: target.kind === "url" ? target.ref.workspace_url : workspaceUrl,
