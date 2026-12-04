@@ -301,7 +301,7 @@ To link to an agent's session, build the footer in your shell's startup file fro
 
 - A plain-text message is sent as one mrkdwn section block so the context block can follow it. Text longer than one section (3,000 characters) and `--attach` file comments, which take no blocks, get the footer as their last line instead.
 - `message compose` and `message draft` are not covered: a human reviews and sends those.
-- Slack does not show "(edited)" on edits that send blocks, which includes edits with a footer.
+- The footer survives edits: `message edit` adds it again, and editing the message by hand in Slack keeps it.
 
 ### Reply, edit, delete, and react
 
