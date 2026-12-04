@@ -115,11 +115,12 @@ export function registerMessageCommand(input: { program: Command; ctx: CliContex
     )
     .option("--ts <ts>", "Message ts (required when using #channel/channel id)")
     .option("--blocks <path>", "Read Block Kit blocks JSON from file or '-'")
+    .option("--no-footer", "Skip the footer configured by AGENT_SLACK_FOOTER")
     .action(async (...args) => {
       const [targetInput, text, options] = args as [
         string,
         string,
-        { workspace?: string; ts?: string; blocks?: string },
+        { workspace?: string; ts?: string; blocks?: string; footer?: boolean },
       ];
       try {
         if (safeModeActive()) {
@@ -201,6 +202,7 @@ export function registerMessageCommand(input: { program: Command; ctx: CliContex
       "Schedule delivery within 120 days after a duration or future phrase, e.g. 3h or monday 9am. Named phrases use this process's local timezone. Cannot be combined with --attach.",
     )
     .option("--no-unfurl", "Suppress link and media previews. Cannot be combined with --attach.")
+    .option("--no-footer", "Skip the footer configured by AGENT_SLACK_FOOTER")
     .action(async (...args) => {
       const [targetInput, text, options] = args as [
         string,
@@ -214,6 +216,7 @@ export function registerMessageCommand(input: { program: Command; ctx: CliContex
           schedule?: string;
           scheduleIn?: string;
           unfurl?: boolean;
+          footer?: boolean;
         },
       ];
       const hasAttach = (options.attach ?? []).length > 0;
