@@ -42,3 +42,14 @@ export function decryptChromiumCookieValue(
     return rawToken;
   }
 }
+
+export function tryDecryptXoxdCookie(
+  data: Buffer,
+  options: { password: string; iterations: number },
+): string | undefined {
+  try {
+    return decryptChromiumCookieValue(data, options).match(/xoxd-[A-Za-z0-9%/+_=.-]+/)?.[0];
+  } catch {
+    return undefined;
+  }
+}

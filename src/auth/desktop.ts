@@ -8,8 +8,8 @@ import { join } from "node:path";
 import { findKeysContaining } from "../lib/leveldb-reader.js";
 import { isRecord } from "../lib/object-type-guards.ts";
 import { queryReadonlySqlite } from "./firefox-profile.ts";
-import { decryptChromiumCookieValue } from "./chromium-cookie.ts";
-import { getSafeStoragePasswords, decryptCookieWindows } from "./desktop-crypto.ts";
+import { decryptSlackCookieWithSafeStorage, decryptCookieWindows } from "./desktop-crypto.ts";
+import { KeychainTimeoutError } from "./safe-storage.ts";
 
 type DesktopTeam = { url: string; name?: string; token: string };
 
@@ -263,10 +263,12 @@ async function extractTeamsFromSlackLevelDb(leveldbDir: string): Promise<Desktop
   }
 }
 
-async function extractCookieDFromSlackCookiesDb(
-  cookiesPath: string,
-  slackDataDir: string,
-): Promise<string> {
+async function extractCookieDFromSlackCookiesDb(input: {
+  cookiesPath: string;
+  slackDataDir: string;
+  interactive: boolean;
+}): Promise<string> {
+  const { cookiesPath, slackDataDir } = input;
   if (!existsSync(cookiesPath)) {
     throw new Error(`Slack Cookies DB not found: ${cookiesPath}`);
   }
@@ -332,27 +334,27 @@ async function extractCookieDFromSlackCookiesDb(
 
   // macOS / Linux: password-based AES-128-CBC
   const data = prefix === "v10" || prefix === "v11" ? encrypted.subarray(3) : encrypted;
-  const passwords = getSafeStoragePasswords(prefix);
-
-  for (const password of passwords) {
-    try {
-      const decrypted = decryptChromiumCookieValue(data, {
-        password,
-        iterations: IS_LINUX ? 1 : 1003,
-      });
-      const match = decrypted.match(/xoxd-[A-Za-z0-9%/+_=.-]+/);
-      if (match) {
-        return match[0]!;
-      }
-    } catch {
-      // continue
-    }
+  const cookie = decryptSlackCookieWithSafeStorage({
+    data,
+    prefix,
+    platform: PLATFORM,
+    interactive: input.interactive,
+  });
+  if (cookie) {
+    return cookie;
   }
 
   throw new Error("Could not locate xoxd-* in decrypted Slack cookie");
 }
 
-export async function extractFromSlackDesktop(): Promise<DesktopExtracted> {
+export type DesktopImportOptions = {
+  // Set when a person runs the import and may need to answer a keychain prompt.
+  interactive?: boolean;
+};
+
+export async function extractFromSlackDesktop(
+  options: DesktopImportOptions = {},
+): Promise<DesktopExtracted> {
   const allPaths = getAllSlackPaths();
 
   // Try each candidate path; use the first one where both LevelDB and cookie extraction succeed.
@@ -360,13 +362,20 @@ export async function extractFromSlackDesktop(): Promise<DesktopExtracted> {
   for (const { leveldbDir, cookiesDb, baseDir } of allPaths) {
     try {
       const teams = await extractTeamsFromSlackLevelDb(leveldbDir);
-      const cookie_d = await extractCookieDFromSlackCookiesDb(cookiesDb, baseDir);
+      const cookie_d = await extractCookieDFromSlackCookiesDb({
+        cookiesPath: cookiesDb,
+        slackDataDir: baseDir,
+        interactive: options.interactive ?? false,
+      });
       return {
         cookie_d,
         teams,
         source: { leveldb_path: leveldbDir, cookies_path: cookiesDb },
       };
     } catch (err: unknown) {
+      if (err instanceof KeychainTimeoutError) {
+        throw err;
+      }
       errors.push(`${baseDir}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }

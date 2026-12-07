@@ -4,81 +4,74 @@ import { createDecipheriv, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isRecord } from "../lib/object-type-guards.ts";
-import { getKeychainTimeoutMs } from "./keychain.ts";
+import { tryDecryptXoxdCookie } from "./chromium-cookie.ts";
+import {
+  firstWorkingSafeStoragePassword,
+  macosKeychainLookup,
+  type SafeStorageCandidate,
+  type SecretReader,
+} from "./safe-storage.ts";
 
-const IS_MACOS = process.platform === "darwin";
-const IS_LINUX = process.platform === "linux";
-
-export function getSafeStoragePasswords(prefix: string): string[] {
-  if (IS_MACOS) {
+export function slackSafeStorageCandidates(input: {
+  prefix: string;
+  platform: NodeJS.Platform;
+}): SafeStorageCandidate[] {
+  if (input.platform === "darwin") {
     // Electron ("Slack Key") and Mac App Store ("Slack App Store Key") builds
     // store separate Safe Storage passwords under the same service name.
-    // Query each known account explicitly, then fall back to service-only
-    // lookups to catch unknown account names.
-    const keychainQueries: { service: string; account?: string }[] = [
+    // Query each known account explicitly, then fall back to a service-only
+    // lookup to catch unknown account names; browser keys come last.
+    return [
       { service: "Slack Safe Storage", account: "Slack Key" },
       { service: "Slack Safe Storage", account: "Slack App Store Key" },
       { service: "Slack Safe Storage" },
       { service: "Chrome Safe Storage" },
       { service: "Chromium Safe Storage" },
-    ];
-    const passwords: string[] = [];
-    for (const q of keychainQueries) {
-      try {
-        const args = ["-w", "-s", q.service];
-        if (q.account) {
-          args.push("-a", q.account);
-        }
-        const out = execFileSync("security", ["find-generic-password", ...args], {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"],
-          timeout: getKeychainTimeoutMs(),
-        }).trim();
-        if (out) {
-          passwords.push(out);
-        }
-      } catch {
-        // continue
-      }
-    }
-    if (passwords.length > 0) {
-      return [...new Set(passwords)];
-    }
+    ].map((query) => ({ lookup: macosKeychainLookup(query) }));
   }
 
-  if (IS_LINUX) {
-    const attributes: string[][] = [
+  if (input.platform === "linux") {
+    const candidates: SafeStorageCandidate[] = [
       ["application", "com.slack.Slack"],
       ["application", "Slack"],
       ["application", "slack"],
       ["service", "Slack Safe Storage"],
-    ];
-    const passwords: string[] = [];
-    for (const pair of attributes) {
-      try {
-        const out = execFileSync("secret-tool", ["lookup", ...pair], {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"],
-          timeout: getKeychainTimeoutMs(),
-        }).trim();
-        if (out) {
-          passwords.push(out);
-        }
-      } catch {
-        // continue
-      }
-    }
+    ].map((pair) => ({
+      lookup: {
+        label: `secret-tool ${pair.join(" ")}`,
+        command: "secret-tool",
+        args: ["lookup", ...pair],
+      },
+    }));
 
     // Chromium Linux OSCrypt v10 fallback password (see os_crypt_linux.cc).
-    if (prefix === "v11") {
-      passwords.push("");
+    if (input.prefix === "v11") {
+      candidates.push({ password: "" });
     }
-    passwords.push("peanuts");
-
-    return [...new Set(passwords)];
+    candidates.push({ password: "peanuts" });
+    return candidates;
   }
 
-  throw new Error("Could not read Safe Storage password from desktop keychain.");
+  return [];
+}
+
+export function decryptSlackCookieWithSafeStorage(input: {
+  data: Buffer;
+  prefix: string;
+  platform: NodeJS.Platform;
+  readSecret?: SecretReader;
+  interactive?: boolean;
+}): string | undefined {
+  return firstWorkingSafeStoragePassword({
+    candidates: slackSafeStorageCandidates(input),
+    read: input.readSecret,
+    interactive: input.interactive,
+    tryPassword: (password) =>
+      tryDecryptXoxdCookie(input.data, {
+        password,
+        iterations: input.platform === "linux" ? 1 : 1003,
+      }),
+  });
 }
 
 /**

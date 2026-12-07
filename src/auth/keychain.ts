@@ -3,15 +3,20 @@ import { execFileSync } from "node:child_process";
 
 const IS_MACOS = platform() === "darwin";
 const DEFAULT_KEYCHAIN_TIMEOUT_MS = 3_000;
+// Long enough for a person to answer a macOS keychain approval or admin-password dialog.
+const DEFAULT_INTERACTIVE_KEYCHAIN_TIMEOUT_MS = 120_000;
 
-export function getKeychainTimeoutMs(): number {
+export function getKeychainTimeoutMs(options: { interactive?: boolean } = {}): number {
+  const fallback = options.interactive
+    ? DEFAULT_INTERACTIVE_KEYCHAIN_TIMEOUT_MS
+    : DEFAULT_KEYCHAIN_TIMEOUT_MS;
   const raw = process.env.AGENT_SLACK_KEYCHAIN_TIMEOUT_MS?.trim();
   if (!raw) {
-    return DEFAULT_KEYCHAIN_TIMEOUT_MS;
+    return fallback;
   }
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed <= 0) {
-    return DEFAULT_KEYCHAIN_TIMEOUT_MS;
+    return fallback;
   }
   return Math.floor(parsed);
 }
