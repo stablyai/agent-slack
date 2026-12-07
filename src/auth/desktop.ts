@@ -8,8 +8,7 @@ import { join } from "node:path";
 import { findKeysContaining } from "../lib/leveldb-reader.js";
 import { isRecord } from "../lib/object-type-guards.ts";
 import { queryReadonlySqlite } from "./firefox-profile.ts";
-import { decryptChromiumCookieValue } from "./chromium-cookie.ts";
-import { getSafeStoragePasswords, decryptCookieWindows } from "./desktop-crypto.ts";
+import { decryptSlackCookieWithSafeStorage, decryptCookieWindows } from "./desktop-crypto.ts";
 
 type DesktopTeam = { url: string; name?: string; token: string };
 
@@ -332,21 +331,9 @@ async function extractCookieDFromSlackCookiesDb(
 
   // macOS / Linux: password-based AES-128-CBC
   const data = prefix === "v10" || prefix === "v11" ? encrypted.subarray(3) : encrypted;
-  const passwords = getSafeStoragePasswords(prefix);
-
-  for (const password of passwords) {
-    try {
-      const decrypted = decryptChromiumCookieValue(data, {
-        password,
-        iterations: IS_LINUX ? 1 : 1003,
-      });
-      const match = decrypted.match(/xoxd-[A-Za-z0-9%/+_=.-]+/);
-      if (match) {
-        return match[0]!;
-      }
-    } catch {
-      // continue
-    }
+  const cookie = decryptSlackCookieWithSafeStorage({ data, prefix, platform: PLATFORM });
+  if (cookie) {
+    return cookie;
   }
 
   throw new Error("Could not locate xoxd-* in decrypted Slack cookie");
