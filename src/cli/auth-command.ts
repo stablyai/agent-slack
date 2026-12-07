@@ -198,7 +198,7 @@ export function registerAuthCommand(input: { program: Command; ctx: CliContext }
     )
     .action(async () => {
       try {
-        const extracted = await input.ctx.importDesktop();
+        const extracted = await input.ctx.importDesktop({ interactive: true });
         await upsertWorkspaces(
           extracted.teams.map((team) => ({
             workspace_url: input.ctx.normalizeUrl(team.url),

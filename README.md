@@ -137,6 +137,9 @@ agent-slack auth test
 ```
 
 > [!NOTE]
+> On macOS, `import-desktop` reads Slack's "Slack Safe Storage" keychain item to decrypt the Slack cookie, and only falls back to "Chrome Safe Storage" / "Chromium Safe Storage" when no Slack entry works. If macOS asks you to allow access (or for an administrator name and password), `auth import-*` commands wait up to 120s per keychain read and 5 minutes overall; the automatic import that other commands fall back to gives up after 3s. Set `AGENT_SLACK_KEYCHAIN_TIMEOUT_MS` (per keychain read) or `AGENT_SLACK_COMMAND_TIMEOUT_MS` (whole command; default 30s outside `auth import-*`) to override.
+
+> [!NOTE]
 > `import-brave` / `import-chrome` read tokens from a logged-in Slack tab via AppleScript. Both browsers ship with **Allow JavaScript from Apple Events** disabled by default — enable it in **View → Developer** before running these commands. macOS will prompt for your password the first time.
 
 Alternatively, set env vars:

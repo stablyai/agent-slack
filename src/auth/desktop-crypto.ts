@@ -36,7 +36,13 @@ export function slackSafeStorageCandidates(input: {
       ["application", "Slack"],
       ["application", "slack"],
       ["service", "Slack Safe Storage"],
-    ].map((pair) => ({ lookup: { command: "secret-tool", args: ["lookup", ...pair] } }));
+    ].map((pair) => ({
+      lookup: {
+        label: `secret-tool ${pair.join(" ")}`,
+        command: "secret-tool",
+        args: ["lookup", ...pair],
+      },
+    }));
 
     // Chromium Linux OSCrypt v10 fallback password (see os_crypt_linux.cc).
     if (input.prefix === "v11") {
@@ -54,10 +60,12 @@ export function decryptSlackCookieWithSafeStorage(input: {
   prefix: string;
   platform: NodeJS.Platform;
   readSecret?: SecretReader;
+  interactive?: boolean;
 }): string | undefined {
   return firstWorkingSafeStoragePassword({
     candidates: slackSafeStorageCandidates(input),
     read: input.readSecret,
+    interactive: input.interactive,
     tryPassword: (password) =>
       tryDecryptXoxdCookie(input.data, {
         password,

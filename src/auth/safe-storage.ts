@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
+import { isRecord } from "../lib/object-type-guards.ts";
 import { getKeychainTimeoutMs } from "./keychain.ts";
 
-export type SecretLookup = { command: string; args: string[] };
+export type SecretLookup = { label: string; command: string; args: string[] };
 
 export type SafeStorageCandidate = { lookup: SecretLookup } | { password: string };
 
@@ -12,21 +13,38 @@ export function macosKeychainLookup(input: { service: string; account?: string }
   if (input.account) {
     args.push("-a", input.account);
   }
-  return { command: "security", args };
+  const label = input.account ? `${input.service} (${input.account})` : input.service;
+  return { label, command: "security", args };
 }
 
-export function readSecretWithCommand(lookup: SecretLookup): string | null {
-  try {
-    return (
-      execFileSync(lookup.command, lookup.args, {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-        timeout: getKeychainTimeoutMs(),
-      }).trim() || null
+export class KeychainTimeoutError extends Error {
+  constructor(input: { label: string; timeoutMs: number }) {
+    super(
+      `Timed out after ${input.timeoutMs}ms reading "${input.label}" from the keychain. ` +
+        "If macOS showed a keychain or administrator password prompt, answer it sooner or set " +
+        "AGENT_SLACK_KEYCHAIN_TIMEOUT_MS to allow more time, then retry.",
     );
-  } catch {
-    return null;
+    this.name = "KeychainTimeoutError";
   }
+}
+
+export function commandSecretReader(timeoutMs: number): SecretReader {
+  return (lookup) => {
+    try {
+      return (
+        execFileSync(lookup.command, lookup.args, {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+          timeout: timeoutMs,
+        }).trim() || null
+      );
+    } catch (error) {
+      if (isRecord(error) && error.code === "ETIMEDOUT") {
+        throw new KeychainTimeoutError({ label: lookup.label, timeoutMs });
+      }
+      return null;
+    }
+  };
 }
 
 export class SafeStoragePasswordNotFoundError extends Error {
@@ -37,21 +55,37 @@ export class SafeStoragePasswordNotFoundError extends Error {
 }
 
 /**
- * Tries Safe Storage passwords in order and returns the first decrypt result.
- * Each keychain item is read only when every earlier candidate failed, so a
- * working app key never causes a prompt for a broader one (e.g. a browser's).
- * Returns undefined when passwords were read but none decrypted; throws
- * SafeStoragePasswordNotFoundError when no candidate produced a password.
+ * Returns the first decrypt result, reading each keychain item only after every earlier
+ * candidate failed. After a read times out, no more items are read (each could prompt),
+ * but literal passwords are still tried. Returns undefined when passwords were read but
+ * none decrypted.
  */
 export function firstWorkingSafeStoragePassword<T>(input: {
   candidates: Iterable<SafeStorageCandidate>;
   tryPassword: (password: string) => T | undefined;
   read?: SecretReader;
+  interactive?: boolean;
 }): T | undefined {
-  const read = input.read ?? readSecretWithCommand;
+  const read =
+    input.read ?? commandSecretReader(getKeychainTimeoutMs({ interactive: input.interactive }));
+  const state: { timeout?: KeychainTimeoutError } = {};
+  const readLookup = (lookup: SecretLookup): string | null => {
+    if (state.timeout) {
+      return null;
+    }
+    try {
+      return read(lookup);
+    } catch (error) {
+      if (!(error instanceof KeychainTimeoutError)) {
+        throw error;
+      }
+      state.timeout = error;
+      return null;
+    }
+  };
   const tried = new Set<string>();
   for (const candidate of input.candidates) {
-    const password = "password" in candidate ? candidate.password : read(candidate.lookup);
+    const password = "password" in candidate ? candidate.password : readLookup(candidate.lookup);
     if (password === null || tried.has(password)) {
       continue;
     }
@@ -60,6 +94,9 @@ export function firstWorkingSafeStoragePassword<T>(input: {
     if (result !== undefined) {
       return result;
     }
+  }
+  if (state.timeout) {
+    throw state.timeout;
   }
   if (tried.size === 0) {
     throw new SafeStoragePasswordNotFoundError();

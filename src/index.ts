@@ -12,22 +12,9 @@ import { registerUserCommand } from "./cli/user-command.ts";
 import { registerChannelCommand } from "./cli/channel-command.ts";
 import { registerWorkflowCommand } from "./cli/workflow-command.ts";
 import { backgroundUpdateCheck } from "./lib/update.ts";
+import { getCommandTimeoutMs } from "./lib/command-timeout.ts";
 
 const program = new Command();
-const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
-
-function getCommandTimeoutMs(): number {
-  const raw = process.env.AGENT_SLACK_COMMAND_TIMEOUT_MS?.trim();
-  if (!raw) {
-    return DEFAULT_COMMAND_TIMEOUT_MS;
-  }
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    return DEFAULT_COMMAND_TIMEOUT_MS;
-  }
-  return Math.floor(parsed);
-}
-
 function shouldStartCommandWatchdog(args: string[]): boolean {
   const [command, subcommand] = args;
   if (!command || command === "update") {
@@ -43,7 +30,7 @@ function startCommandWatchdog(args: string[]): void {
   if (!shouldStartCommandWatchdog(args)) {
     return;
   }
-  const timeoutMs = getCommandTimeoutMs();
+  const timeoutMs = getCommandTimeoutMs(args);
   const timer = setTimeout(() => {
     console.error(
       `agent-slack command timed out after ${timeoutMs}ms. Set AGENT_SLACK_COMMAND_TIMEOUT_MS to adjust.`,
