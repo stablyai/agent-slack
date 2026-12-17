@@ -1,5 +1,5 @@
 import { slackMrkdwnToMarkdown } from "./mrkdwn.ts";
-import { extractMrkdwnFromRichTextBlock } from "./render-rich-text.ts";
+import { escapeMrkdwnEntities, extractMrkdwnFromRichTextBlock } from "./render-rich-text.ts";
 
 type UnknownRecord = Record<string, unknown>;
 type RenderState = { depth: number; seen: WeakSet<object> };
@@ -39,8 +39,10 @@ function extractMrkdwnFromBlocks(blocks: unknown): string {
     if (type === "section") {
       const text = isRecord(b.text) ? b.text : null;
       const textType = text ? getString(text.type) : "";
-      if (textType === "mrkdwn" || textType === "plain_text") {
+      if (textType === "mrkdwn") {
         out.push(getString(text?.text));
+      } else if (textType === "plain_text") {
+        out.push(escapeMrkdwnEntities(getString(text?.text)));
       }
       if (Array.isArray(b.fields)) {
         for (const f of b.fields) {
@@ -48,8 +50,10 @@ function extractMrkdwnFromBlocks(blocks: unknown): string {
             continue;
           }
           const fieldType = getString(f.type);
-          if (fieldType === "mrkdwn" || fieldType === "plain_text") {
+          if (fieldType === "mrkdwn") {
             out.push(getString(f.text));
+          } else if (fieldType === "plain_text") {
+            out.push(escapeMrkdwnEntities(getString(f.text)));
           }
         }
       }
@@ -59,7 +63,7 @@ function extractMrkdwnFromBlocks(blocks: unknown): string {
         const label = getString((accessory?.text as UnknownRecord | undefined)?.text);
         const url = getString(accessory?.url);
         if (url) {
-          out.push(label ? `${label}: ${url}` : url);
+          out.push(label ? `${escapeMrkdwnEntities(label)}: ${url}` : url);
         }
       }
       continue;
@@ -73,7 +77,7 @@ function extractMrkdwnFromBlocks(blocks: unknown): string {
           const label = getString((el.text as UnknownRecord | undefined)?.text);
           const url = getString(el.url);
           if (url) {
-            out.push(label ? `${label}: ${url}` : url);
+            out.push(label ? `${escapeMrkdwnEntities(label)}: ${url}` : url);
           }
         }
       }
@@ -89,7 +93,7 @@ function extractMrkdwnFromBlocks(blocks: unknown): string {
           out.push(getString(el.text));
         }
         if (elType === "plain_text") {
-          out.push(getString(el.text));
+          out.push(escapeMrkdwnEntities(getString(el.text)));
         }
       }
       continue;
@@ -98,12 +102,12 @@ function extractMrkdwnFromBlocks(blocks: unknown): string {
       const alt = getString(b.alt_text);
       const url = getString(b.image_url);
       if (url) {
-        out.push(alt ? `${alt}: ${url}` : url);
+        out.push(alt ? `${escapeMrkdwnEntities(alt)}: ${url}` : url);
       }
       continue;
     }
     if (type === "rich_text") {
-      const rich = extractMrkdwnFromRichTextBlock(b);
+      const rich = extractMrkdwnFromRichTextBlock(b, { escapeEntities: true });
       if (rich.trim()) {
         out.push(rich);
       }

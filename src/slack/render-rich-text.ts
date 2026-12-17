@@ -14,14 +14,25 @@ function isSafeEncodedId(value: string): boolean {
   return ENCODED_ID_PATTERN.test(value);
 }
 
-export function extractMrkdwnFromRichTextBlock(block: unknown): string {
+export function escapeMrkdwnEntities(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+type ExtractRichTextOptions = {
+  escapeEntities?: boolean;
+};
+
+export function extractMrkdwnFromRichTextBlock(
+  block: unknown,
+  options: ExtractRichTextOptions = {},
+): string {
   if (!isRecord(block)) {
     return "";
   }
   const elements = Array.isArray(block.elements) ? block.elements : [];
   const out: string[] = [];
   for (const el of elements) {
-    const txt = extractMrkdwnFromRichTextElement(el);
+    const txt = extractMrkdwnFromRichTextElement(el, options);
     if (txt.trim()) {
       out.push(txt);
     }
@@ -29,7 +40,7 @@ export function extractMrkdwnFromRichTextBlock(block: unknown): string {
   return out.join("\n\n");
 }
 
-function extractMrkdwnFromRichTextElement(el: unknown): string {
+function extractMrkdwnFromRichTextElement(el: unknown, options: ExtractRichTextOptions): string {
   if (!isRecord(el)) {
     return "";
   }
@@ -38,7 +49,7 @@ function extractMrkdwnFromRichTextElement(el: unknown): string {
   if (t === "rich_text_section") {
     const parts: string[] = [];
     for (const child of Array.isArray(el.elements) ? el.elements : []) {
-      parts.push(extractMrkdwnFromRichTextElement(child));
+      parts.push(extractMrkdwnFromRichTextElement(child, options));
     }
     return parts.join("");
   }
@@ -46,7 +57,7 @@ function extractMrkdwnFromRichTextElement(el: unknown): string {
   if (t === "rich_text_preformatted") {
     const parts: string[] = [];
     for (const child of Array.isArray(el.elements) ? el.elements : []) {
-      parts.push(extractMrkdwnFromRichTextElement(child));
+      parts.push(extractMrkdwnFromRichTextElement(child, options));
     }
     const text = parts.join("");
     return text ? `\`\`\`${text}\`\`\`` : "";
@@ -55,7 +66,7 @@ function extractMrkdwnFromRichTextElement(el: unknown): string {
   if (t === "rich_text_quote") {
     const parts: string[] = [];
     for (const child of Array.isArray(el.elements) ? el.elements : []) {
-      parts.push(extractMrkdwnFromRichTextElement(child));
+      parts.push(extractMrkdwnFromRichTextElement(child, options));
     }
     const text = parts.join("").trim();
     if (!text) {
@@ -73,7 +84,7 @@ function extractMrkdwnFromRichTextElement(el: unknown): string {
     const itemEls = Array.isArray(el.elements) ? el.elements : [];
     let num = 0;
     for (const item of itemEls) {
-      const txt = extractMrkdwnFromRichTextElement(item).trim();
+      const txt = extractMrkdwnFromRichTextElement(item, options).trim();
       if (!txt) {
         continue;
       }
@@ -86,11 +97,12 @@ function extractMrkdwnFromRichTextElement(el: unknown): string {
 
   if (t === "text") {
     const raw = getString(el.text);
+    const escaped = options.escapeEntities ? escapeMrkdwnEntities(raw) : raw;
     const style = isRecord(el.style) ? el.style : null;
     if (!style) {
-      return raw;
+      return escaped;
     }
-    let text = raw;
+    let text = escaped;
     if (style.code) {
       text = `\`${text}\``;
     }
@@ -108,11 +120,13 @@ function extractMrkdwnFromRichTextElement(el: unknown): string {
 
   if (t === "link") {
     const url = getString(el.url);
-    const text = getString(el.text);
+    const rawText = getString(el.text);
+    const text = options.escapeEntities ? escapeMrkdwnEntities(rawText) : rawText;
     if (!url) {
       return text;
     }
-    return text ? `<${url}|${text}>` : url;
+    const safeUrl = options.escapeEntities ? url.replace(/&/g, "&amp;") : url;
+    return text ? `<${safeUrl}|${text}>` : safeUrl;
   }
 
   if (t === "emoji") {

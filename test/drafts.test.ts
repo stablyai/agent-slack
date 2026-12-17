@@ -90,6 +90,25 @@ describe("parseDraftRecord", () => {
     expect(parseDraftRecord({ blocks: [] })).toBeNull();
     expect(parseDraftRecord(null)).toBeNull();
   });
+
+  test("preserves unescaped characters in rich_text draft text", () => {
+    const draft = parseDraftRecord({
+      id: "Dr456",
+      destinations: [{ channel_id: "C123" }],
+      blocks: [
+        {
+          type: "rich_text",
+          elements: [
+            {
+              type: "rich_text_section",
+              elements: [{ type: "text", text: "a < b & c > d &lt;literal&gt;" }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(draft?.text).toBe("a < b & c > d &lt;literal&gt;");
+  });
 });
 
 describe("listDrafts", () => {
