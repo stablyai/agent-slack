@@ -333,4 +333,74 @@ describe("renderSlackMessageContent", () => {
     expect(rendered).toContain("Bot notification");
     expect(rendered).toContain("Details here");
   });
+
+  test("preserves literal HTML entities in rich_text text elements", () => {
+    const msg = {
+      text: "use `a &amp;lt; b`",
+      blocks: [
+        {
+          type: "rich_text",
+          elements: [
+            {
+              type: "rich_text_section",
+              elements: [
+                { type: "text", text: "use " },
+                { type: "text", text: "a &lt; b", style: { code: true } },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    expect(renderSlackMessageContent(msg)).toBe("use `a &lt; b`");
+  });
+
+  test("preserves literal entities and angle brackets across rich_text and plain_text blocks", () => {
+    const msg = {
+      blocks: [
+        {
+          type: "rich_text",
+          elements: [
+            {
+              type: "rich_text_section",
+              elements: [
+                { type: "text", text: "literal &lt; &gt; &amp; and raw <sha> " },
+                { type: "link", url: "https://example.com", text: "a &lt; b > c" },
+              ],
+            },
+            {
+              type: "rich_text_preformatted",
+              elements: [{ type: "text", text: "x &lt; y &amp; z &gt; 0" }],
+            },
+          ],
+        },
+        {
+          type: "section",
+          text: { type: "plain_text", text: "plain &lt;tag&gt; &amp; more" },
+          fields: [
+            { type: "plain_text", text: "field &lt;1&gt;" },
+            { type: "mrkdwn", text: "mrkdwn &lt;decoded&gt;" },
+          ],
+        },
+        {
+          type: "context",
+          elements: [
+            { type: "plain_text", text: "ctx &amp; plain" },
+            { type: "mrkdwn", text: "ctx &amp; mrkdwn" },
+          ],
+        },
+      ],
+    };
+    expect(renderSlackMessageContent(msg)).toBe(
+      [
+        "literal &lt; &gt; &amp; and raw <sha> [a &lt; b > c](https://example.com)",
+        "```x &lt; y &amp; z &gt; 0```",
+        "plain &lt;tag&gt; &amp; more",
+        "field &lt;1&gt;",
+        "mrkdwn <decoded>",
+        "ctx &amp; plain",
+        "ctx & mrkdwn",
+      ].join("\n\n"),
+    );
+  });
 });
