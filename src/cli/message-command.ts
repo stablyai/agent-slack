@@ -180,7 +180,7 @@ export function registerMessageCommand(input: { program: Command; ctx: CliContex
     )
     .option(
       "--reply-broadcast",
-      "Also broadcast this thread reply to the parent channel (requires thread context; use --thread-ts for channel targets; not supported for user-ID/DM targets; cannot be combined with --attach).",
+      "Also broadcast this thread reply to the parent channel (requires thread context; use --thread-ts for channel targets; not supported for user-ID/DM targets; with --attach, requires browser auth).",
     )
     .option(
       "--attach <path>",
@@ -226,13 +226,6 @@ export function registerMessageCommand(input: { program: Command; ctx: CliContex
       }
       if (hasBlocks && hasAttach) {
         console.error("Error: --blocks cannot be combined with --attach.");
-        process.exitCode = 1;
-        return;
-      }
-      if (options.replyBroadcast && hasAttach) {
-        console.error(
-          "Error: --reply-broadcast cannot be combined with --attach (Slack file uploads do not support thread broadcasts).",
-        );
         process.exitCode = 1;
         return;
       }

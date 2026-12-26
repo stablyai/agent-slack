@@ -47,6 +47,7 @@ describe("agent-facing help contracts", () => {
     expect(optionDescription(send, "--schedule-in")).toContain("local timezone");
     expect(optionDescription(send, "--thread-ts")).toContain("channel targets");
     expect(optionDescription(send, "--reply-broadcast")).toContain("DM targets");
+    expect(optionDescription(send, "--reply-broadcast")).toContain("requires browser auth");
     expect(optionDescription(send, "--no-unfurl")).toContain("link and media previews");
   });
 

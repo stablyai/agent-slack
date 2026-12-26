@@ -3,7 +3,11 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { SlackApiClient } from "../src/slack/client.ts";
-import { uploadFilesForDraft, uploadLocalFileToSlack } from "../src/slack/upload.ts";
+import {
+  broadcastFilesToThread,
+  uploadFilesForDraft,
+  uploadLocalFileToSlack,
+} from "../src/slack/upload.ts";
 
 type Call = { method: string; params: Record<string, unknown> };
 
@@ -210,6 +214,78 @@ describe("uploadFilesForDraft", () => {
     await expect(
       uploadFilesForDraft({ client, filePaths: [join(tempDir, "adir")] }),
     ).rejects.toThrow(/not a file/);
+  });
+});
+
+describe("broadcastFilesToThread", () => {
+  let tempDir: string;
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "agent-slack-upload-test-"));
+  });
+  afterEach(async () => {
+    globalThis.fetch = originalFetch;
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  const uploadUrl: ApiFixture = (p) => ({
+    ok: true,
+    upload_url: "https://upload.example/f",
+    file_id: `F-${p.filename}`,
+  });
+
+  test("shares every file in one call, in order, and returns the message ts", async () => {
+    const { client, calls } = createClient({
+      "files.getUploadURLExternal": uploadUrl,
+      "files.share": { ok: true, file_msg_ts: "456.000200" },
+    });
+    const a = join(tempDir, "a.png");
+    const b = join(tempDir, "b.pdf");
+    await writeFile(a, "x");
+    await writeFile(b, "y");
+    mockFetchOk();
+
+    const ts = await broadcastFilesToThread({
+      client,
+      channelId: "C1",
+      threadTs: "123.000100",
+      filePaths: [a, b],
+    });
+
+    expect(ts).toBe("456.000200");
+    const shares = calls.filter((c) => c.method === "files.share");
+    expect(shares).toHaveLength(1);
+    // Without text there is no blocks field at all.
+    expect(shares[0]?.params).toEqual({
+      files: "F-a.png,F-b.pdf",
+      channel: "C1",
+      thread_ts: "123.000100",
+      broadcast: true,
+      client_msg_id: expect.any(String),
+    });
+  });
+
+  test("keeps the uploads when the share fails, since Slack may have posted the message", async () => {
+    const { client, calls } = createClient({
+      "files.getUploadURLExternal": uploadUrl,
+      "files.share": () => {
+        throw new Error("Slack API call files.share timed out after 20000ms.");
+      },
+    });
+    const filePath = join(tempDir, "a.png");
+    await writeFile(filePath, "x");
+    mockFetchOk();
+
+    await expect(
+      broadcastFilesToThread({
+        client,
+        channelId: "C1",
+        threadTs: "123.000100",
+        filePaths: [filePath],
+      }),
+    ).rejects.toThrow(/files\.share timed out/);
+    expect(calls.some((c) => c.method === "files.delete")).toBe(false);
   });
 });
 
