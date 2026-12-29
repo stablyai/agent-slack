@@ -36,7 +36,7 @@ export function openDraftEditor(config: DraftEditorConfig): Promise<DraftResult>
       return a.length === b.length && timingSafeEqual(a, b);
     };
     const originAllowed = (req: IncomingMessage): boolean => {
-      const origin = req.headers.origin;
+      const { origin } = req.headers;
       if (!origin) {
         return true;
       }
@@ -46,7 +46,10 @@ export function openDraftEditor(config: DraftEditorConfig): Promise<DraftResult>
     const server: Server = createServer(async (req, res) => {
       const requestUrl = new URL(req.url ?? "/", "http://127.0.0.1");
 
-      if (req.method === "GET" && (requestUrl.pathname === "/" || requestUrl.pathname === "/index.html")) {
+      if (
+        req.method === "GET" &&
+        (requestUrl.pathname === "/" || requestUrl.pathname === "/index.html")
+      ) {
         if (!tokenMatches(requestUrl.searchParams.get("t"))) {
           res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
           res.end("Forbidden");
@@ -59,7 +62,10 @@ export function openDraftEditor(config: DraftEditorConfig): Promise<DraftResult>
       }
 
       if (req.method === "POST" && requestUrl.pathname === "/send") {
-        if (!originAllowed(req) || !tokenMatches(req.headers["x-draft-token"] as string | undefined)) {
+        if (
+          !originAllowed(req) ||
+          !tokenMatches(req.headers["x-draft-token"] as string | undefined)
+        ) {
           res.writeHead(403, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ ok: false, error: "forbidden" }));
           return;
@@ -90,7 +96,10 @@ export function openDraftEditor(config: DraftEditorConfig): Promise<DraftResult>
       }
 
       if (req.method === "POST" && requestUrl.pathname === "/cancel") {
-        if (!originAllowed(req) || !tokenMatches(req.headers["x-draft-token"] as string | undefined)) {
+        if (
+          !originAllowed(req) ||
+          !tokenMatches(req.headers["x-draft-token"] as string | undefined)
+        ) {
           res.writeHead(403, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ ok: false, error: "forbidden" }));
           return;
