@@ -139,7 +139,7 @@ async function refreshFromDesktopIfPossible(): Promise<boolean> {
   }
   try {
     const extracted = await extractFromSlackDesktop();
-    await upsertWorkspaces(
+    const updated = await upsertWorkspaces(
       extracted.teams.map((team) => ({
         workspace_url: normalizeUrl(team.url),
         workspace_name: team.name,
@@ -150,7 +150,7 @@ async function refreshFromDesktopIfPossible(): Promise<boolean> {
         },
       })),
     );
-    return true;
+    return updated.length > 0;
   } catch {
     return false;
   }

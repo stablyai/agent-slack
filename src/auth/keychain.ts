@@ -36,21 +36,45 @@ export function keychainGet(account: string, service: string): string | null {
   }
 }
 
-export function keychainSet(input: { account: string; value: string; service: string }): boolean {
+export function keychainDelete(account: string, service: string): void {
+  if (!IS_MACOS) {
+    return;
+  }
+  try {
+    execFileSync("security", ["delete-generic-password", "-s", service, "-a", account], {
+      stdio: ["pipe", "pipe", "ignore"],
+      timeout: getKeychainTimeoutMs(),
+    });
+  } catch {
+    // A missing account is already deleted.
+  }
+}
+
+export function keychainSet(input: {
+  account: string;
+  value: string;
+  service: string;
+  updateInPlace?: boolean;
+}): boolean {
   if (!IS_MACOS) {
     return false;
   }
   const { account, value, service } = input;
   try {
-    try {
-      execFileSync("security", ["delete-generic-password", "-s", service, "-a", account], {
-        stdio: ["pipe", "pipe", "ignore"],
-        timeout: getKeychainTimeoutMs(),
-      });
-    } catch {
-      // ignore
+    if (!input.updateInPlace) {
+      keychainDelete(account, service);
     }
-    execFileSync("security", ["add-generic-password", "-s", service, "-a", account, "-w", value], {
+    const args = [
+      "add-generic-password",
+      ...(input.updateInPlace ? ["-U"] : []),
+      "-s",
+      service,
+      "-a",
+      account,
+      "-w",
+      value,
+    ];
+    execFileSync("security", args, {
       stdio: "pipe",
       timeout: getKeychainTimeoutMs(),
     });

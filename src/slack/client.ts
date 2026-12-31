@@ -1,9 +1,56 @@
 import { WebClient } from "@slack/web-api";
+import {
+  KEYCHAIN_PLACEHOLDER,
+  isDbdCookieValue,
+  isSlackWorkspaceUrl,
+} from "../auth/browser-cookie.ts";
+import type { WorkspaceAuth } from "../auth/schema.ts";
 import { getUserAgent } from "../lib/version.ts";
 
-export type SlackAuth =
-  | { auth_type: "standard"; token: string }
-  | { auth_type: "browser"; xoxc_token: string; xoxd_cookie: string };
+export type SlackAuth = WorkspaceAuth;
+
+function browserRequestAuth(
+  {
+    auth,
+    workspaceUrl,
+  }: { auth: Extract<SlackAuth, { auth_type: "browser" }>; workspaceUrl: string },
+  requestUrl: string,
+): { cookie: string; redirect?: "error" } {
+  if (
+    auth.dbd_cookie === KEYCHAIN_PLACEHOLDER ||
+    (auth.workspace_scoped && auth.xoxc_token === KEYCHAIN_PLACEHOLDER)
+  ) {
+    throw new Error("Unable to load the saved Slack browser session from Keychain.");
+  }
+  const cookie = `d=${encodeURIComponent(auth.xoxd_cookie)}`;
+  if (auth.dbd_cookie === undefined) {
+    return { cookie };
+  }
+
+  const workspace = new URL(workspaceUrl);
+  if (
+    !isSlackWorkspaceUrl(workspace) ||
+    new URL(requestUrl).origin !== workspace.origin ||
+    !isDbdCookieValue(auth.dbd_cookie)
+  ) {
+    throw new Error(
+      "The dbd cookie requires a valid HTTPS Slack workspace origin and cookie value.",
+    );
+  }
+  // A fetch redirect could forward the manually attached cookie to another origin.
+  return { cookie: `${cookie}; dbd=${auth.dbd_cookie}`, redirect: "error" };
+}
+
+function browserHttpError(
+  { status, method }: { status: number; method: string },
+  data: unknown,
+): Error {
+  const detail =
+    status === 403 && isRecord(data) && data.error === "dbsc_cookie_invalid"
+      ? " (dbsc_cookie_invalid). Use a fresh browser session for this workspace."
+      : "";
+  return new Error(`Slack HTTP ${status} calling ${method}${detail}`);
+}
 
 const DEFAULT_SLACK_API_TIMEOUT_MS = 20_000;
 const DEFAULT_SLACK_RATE_LIMIT_MAX_WAIT_MS = 0;
@@ -128,12 +175,14 @@ export class SlackApiClient {
       }
     }
     const timeoutMs = getSlackApiTimeoutMs();
+    const { cookie, redirect } = browserRequestAuth(input, url);
     let response: Response;
     try {
       response = await fetch(url, {
         method: "POST",
+        redirect,
         headers: {
-          Cookie: `d=${encodeURIComponent(input.auth.xoxd_cookie)}`,
+          Cookie: cookie,
           Origin: "https://app.slack.com",
           "User-Agent": getUserAgent(),
         },
@@ -163,7 +212,7 @@ export class SlackApiClient {
 
     const data: unknown = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(`Slack HTTP ${response.status} calling ${input.method}`);
+      throw browserHttpError({ status: response.status, method: input.method }, data);
     }
     if (!isRecord(data) || data.ok !== true) {
       const error = isRecord(data) && typeof data.error === "string" ? data.error : null;
@@ -217,12 +266,14 @@ export class SlackApiClient {
       ...Object.fromEntries(cleanedEntries),
     });
     const timeoutMs = getSlackApiTimeoutMs();
+    const { cookie, redirect } = browserRequestAuth(input, url);
     let response: Response;
     try {
       response = await fetch(url, {
         method: "POST",
+        redirect,
         headers: {
-          Cookie: `d=${encodeURIComponent(input.auth.xoxd_cookie)}`,
+          Cookie: cookie,
           "Content-Type": "application/x-www-form-urlencoded",
           Origin: "https://app.slack.com",
           "User-Agent": getUserAgent(),
@@ -253,7 +304,7 @@ export class SlackApiClient {
 
     const data: unknown = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(`Slack HTTP ${response.status} calling ${input.method}`);
+      throw browserHttpError({ status: response.status, method: input.method }, data);
     }
     if (!isRecord(data) || data.ok !== true) {
       const error = isRecord(data) && typeof data.error === "string" ? data.error : null;

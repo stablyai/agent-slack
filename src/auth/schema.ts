@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { KEYCHAIN_PLACEHOLDER, isDbdCookieValue } from "./browser-cookie.ts";
 
 export const WorkspaceAuthSchema = z.union([
   z.object({
@@ -9,6 +10,11 @@ export const WorkspaceAuthSchema = z.union([
     auth_type: z.literal("browser"),
     xoxc_token: z.string().min(1),
     xoxd_cookie: z.string().min(1),
+    workspace_scoped: z.literal(true).optional(),
+    dbd_cookie: z
+      .string()
+      .refine((value) => value === KEYCHAIN_PLACEHOLDER || isDbdCookieValue(value))
+      .optional(),
   }),
 ]);
 
