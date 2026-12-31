@@ -58,3 +58,71 @@ describe("SlackApiClient browser multipart transport", () => {
     }
   });
 });
+
+const browserAuth = {
+  auth_type: "browser" as const,
+  xoxc_token: "xoxc-test",
+  xoxd_cookie: "xoxd-test/value",
+};
+const gridUrl = "https://example.enterprise.slack.com";
+
+test.each(["api", "apiMultipart"] as const)("scopes dbd in %s", async (transport) => {
+  const fetchMock = mock(async (_input: string | URL | Request, _init?: RequestInit) =>
+    Response.json({ ok: true }),
+  );
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  const bound = new SlackApiClient(
+    { ...browserAuth, dbd_cookie: "fake%2Fcookie=" },
+    { workspaceUrl: gridUrl },
+  );
+  await bound[transport]("auth.test");
+  const [url, request] = fetchMock.mock.calls[0]!;
+  expect(url).toBe(`${gridUrl}/api/auth.test`);
+  expect(new Headers(request?.headers).get("cookie")).toBe(
+    "d=xoxd-test%2Fvalue; dbd=fake%2Fcookie=",
+  );
+  expect(request?.redirect).toBe("error");
+
+  const legacy = new SlackApiClient(browserAuth, { workspaceUrl: "https://community.slack.com" });
+  await legacy[transport]("auth.test");
+  const [, legacyRequest] = fetchMock.mock.calls[1]!;
+  expect(new Headers(legacyRequest?.headers).get("cookie")).toBe("d=xoxd-test%2Fvalue");
+  expect(legacyRequest?.redirect).toBeUndefined();
+});
+
+test("rejects unsafe dbd destinations and header values before fetching", async () => {
+  const fetchMock = mock(async () => Response.json({ ok: true }));
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  for (const [workspaceUrl, dbd_cookie] of [
+    ["https://example.slack.com.invalid", "fake"],
+    ["http://example.enterprise.slack.com", "fake"],
+    [gridUrl, "fake; injected=value"],
+    [gridUrl, "__KEYCHAIN__"],
+  ]) {
+    const client = new SlackApiClient({ ...browserAuth, dbd_cookie }, { workspaceUrl });
+    await expect(client.api("auth.test")).rejects.toThrow();
+  }
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test.each(["api", "apiMultipart"] as const)(
+  "reports only the recognized 403 error in %s",
+  async (transport) => {
+    const client = new SlackApiClient(browserAuth, { workspaceUrl: gridUrl });
+    globalThis.fetch = mock(async () =>
+      Response.json(
+        { ok: false, error: "dbsc_cookie_invalid", detail: "private" },
+        { status: 403 },
+      ),
+    ) as unknown as typeof fetch;
+    await expect(client[transport]("auth.test")).rejects.toThrow(
+      "Slack HTTP 403 calling auth.test (dbsc_cookie_invalid). Use a fresh browser session for this workspace.",
+    );
+    globalThis.fetch = mock(
+      async () => new Response("<html>private</html>", { status: 403 }),
+    ) as unknown as typeof fetch;
+    await expect(client[transport]("auth.test")).rejects.toThrow(
+      /^Slack HTTP 403 calling auth\.test$/,
+    );
+  },
+);

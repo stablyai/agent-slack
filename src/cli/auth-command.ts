@@ -7,6 +7,7 @@ import {
   upsertWorkspace,
   upsertWorkspaces,
 } from "../auth/store.ts";
+import { isDbdCookieValue, isSlackWorkspaceUrl } from "../auth/browser-cookie.ts";
 import { pruneEmpty } from "../lib/compact-json.ts";
 import { redactSecret } from "../lib/redact.ts";
 
@@ -21,6 +22,23 @@ async function runAuthTest(input: {
       return (await client.api("auth.test", {})) as Record<string, unknown>;
     },
   });
+}
+
+function importBrowserWorkspaces(
+  ctx: CliContext,
+  session: { teams: { url: string; name?: string; token: string }[]; cookie_d: string },
+) {
+  return upsertWorkspaces(
+    session.teams.map((team) => ({
+      workspace_url: ctx.normalizeUrl(team.url),
+      workspace_name: team.name,
+      auth: {
+        auth_type: "browser",
+        xoxc_token: team.token,
+        xoxd_cookie: session.cookie_d,
+      },
+    })),
+  );
 }
 
 export function registerAuthCommand(input: { program: Command; ctx: CliContext }): void {
@@ -85,18 +103,8 @@ export function registerAuthCommand(input: { program: Command; ctx: CliContext }
           );
         }
 
-        for (const team of extracted.teams) {
-          await upsertWorkspace({
-            workspace_url: input.ctx.normalizeUrl(team.url),
-            workspace_name: team.name,
-            auth: {
-              auth_type: "browser",
-              xoxc_token: team.token,
-              xoxd_cookie: extracted.cookie_d,
-            },
-          });
-        }
-        console.log(`Imported ${extracted.teams.length} workspace token(s) from Chrome.`);
+        const imported = await importBrowserWorkspaces(input.ctx, extracted);
+        console.log(`Imported ${imported.length} workspace token(s) from Chrome.`);
       } catch (err: unknown) {
         console.error(input.ctx.errorMessage(err));
         process.exitCode = 1;
@@ -118,18 +126,8 @@ export function registerAuthCommand(input: { program: Command; ctx: CliContext }
           );
         }
 
-        for (const team of extracted.teams) {
-          await upsertWorkspace({
-            workspace_url: input.ctx.normalizeUrl(team.url),
-            workspace_name: team.name,
-            auth: {
-              auth_type: "browser",
-              xoxc_token: team.token,
-              xoxd_cookie: extracted.cookie_d,
-            },
-          });
-        }
-        console.log(`Imported ${extracted.teams.length} workspace token(s) from Brave.`);
+        const imported = await importBrowserWorkspaces(input.ctx, extracted);
+        console.log(`Imported ${imported.length} workspace token(s) from Brave.`);
       } catch (err: unknown) {
         console.error(input.ctx.errorMessage(err));
         process.exitCode = 1;
@@ -148,18 +146,8 @@ export function registerAuthCommand(input: { program: Command; ctx: CliContext }
           );
         }
 
-        for (const team of extracted.teams) {
-          await upsertWorkspace({
-            workspace_url: input.ctx.normalizeUrl(team.url),
-            workspace_name: team.name,
-            auth: {
-              auth_type: "browser",
-              xoxc_token: team.token,
-              xoxd_cookie: extracted.cookie_d,
-            },
-          });
-        }
-        console.log(`Imported ${extracted.teams.length} workspace token(s) from Firefox.`);
+        const imported = await importBrowserWorkspaces(input.ctx, extracted);
+        console.log(`Imported ${imported.length} workspace token(s) from Firefox.`);
       } catch (err: unknown) {
         console.error(input.ctx.errorMessage(err));
         process.exitCode = 1;
@@ -168,7 +156,9 @@ export function registerAuthCommand(input: { program: Command; ctx: CliContext }
 
   auth
     .command("parse-curl")
-    .description("Paste a Slack API request copied as cURL (extracts xoxc/xoxd and saves locally)")
+    .description(
+      "Paste a Slack API request copied as cURL (extracts xoxc/xoxd/dbd and saves locally)",
+    )
     .action(async () => {
       try {
         const curlInput = await new Response(process.stdin).text();
@@ -182,6 +172,7 @@ export function registerAuthCommand(input: { program: Command; ctx: CliContext }
             auth_type: "browser",
             xoxc_token: parsed.xoxc_token,
             xoxd_cookie: parsed.xoxd_cookie,
+            dbd_cookie: parsed.dbd_cookie,
           },
         });
         console.log(`Imported tokens for ${input.ctx.normalizeUrl(parsed.workspace_url)}.`);
@@ -199,23 +190,13 @@ export function registerAuthCommand(input: { program: Command; ctx: CliContext }
     .action(async () => {
       try {
         const extracted = await input.ctx.importDesktop();
-        await upsertWorkspaces(
-          extracted.teams.map((team) => ({
-            workspace_url: input.ctx.normalizeUrl(team.url),
-            workspace_name: team.name,
-            auth: {
-              auth_type: "browser",
-              xoxc_token: team.token,
-              xoxd_cookie: extracted.cookie_d,
-            },
-          })),
-        );
+        const imported = await importBrowserWorkspaces(input.ctx, extracted);
         const payload = {
-          imported: extracted.teams.length,
+          imported: imported.length,
           source: extracted.source,
-          workspaces: extracted.teams.map((t) => ({
-            workspace_url: input.ctx.normalizeUrl(t.url),
-            workspace_name: t.name,
+          workspaces: imported.map((workspace) => ({
+            workspace_url: workspace.workspace_url,
+            workspace_name: workspace.workspace_name,
           })),
         };
         console.log(JSON.stringify(pruneEmpty(payload), null, 2));
@@ -232,12 +213,27 @@ export function registerAuthCommand(input: { program: Command; ctx: CliContext }
     .option("--token <token>", "Standard Slack token (xoxb/xoxp)")
     .option("--xoxc <token>", "Browser token (xoxc-...)")
     .option("--xoxd <cookie>", "Browser cookie d (xoxd-...)")
+    .option(
+      "--dbd <cookie>",
+      "Optional Slack browser cookie dbd value. Requires --xoxc and --xoxd.",
+    )
     .action(async (...args) => {
       const [options] = args as [
-        { workspaceUrl: string; token?: string; xoxc?: string; xoxd?: string },
+        { workspaceUrl: string; token?: string; xoxc?: string; xoxd?: string; dbd?: string },
       ];
       try {
         const workspaceUrl = input.ctx.normalizeUrl(options.workspaceUrl);
+        if (options.dbd !== undefined) {
+          if (options.token || !options.xoxc || !options.xoxd) {
+            throw new Error("--dbd requires browser auth with --xoxc and --xoxd");
+          }
+          if (
+            !isSlackWorkspaceUrl(new URL(options.workspaceUrl)) ||
+            !isDbdCookieValue(options.dbd)
+          ) {
+            throw new Error("Expected a valid --dbd cookie value and HTTPS Slack workspace URL");
+          }
+        }
         if (options.token) {
           await upsertWorkspace({
             workspace_url: workspaceUrl,
@@ -253,6 +249,7 @@ export function registerAuthCommand(input: { program: Command; ctx: CliContext }
               auth_type: "browser",
               xoxc_token: options.xoxc,
               xoxd_cookie: options.xoxd,
+              dbd_cookie: options.dbd,
             },
           });
           console.log("Saved browser tokens.");

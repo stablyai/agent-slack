@@ -139,6 +139,13 @@ agent-slack auth test
 > [!NOTE]
 > `import-brave` / `import-chrome` read tokens from a logged-in Slack tab via AppleScript. Both browsers ship with **Allow JavaScript from Apple Events** disabled by default — enable it in **View → Developer** before running these commands. macOS will prompt for your password the first time.
 
+For a Slack workspace that requires the optional browser cookie `dbd`, pass its
+value to `auth add --dbd` along with `--workspace-url`, `--xoxc`, and `--xoxd`,
+or pass a browser-copied cURL request on stdin to `agent-slack auth parse-curl`.
+The importer reads the command as text. The cookie is used for API requests to
+the saved workspace. If Slack reports `dbsc_cookie_invalid`, register fresh
+browser-session credentials for that workspace.
+
 Alternatively, set env vars:
 
 ```bash

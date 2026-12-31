@@ -6,7 +6,6 @@ import {
   loadCredentials,
   resolveDefaultWorkspace,
   resolveWorkspaceForUrl,
-  upsertWorkspace,
   upsertWorkspaces,
 } from "../auth/store.ts";
 import { resolveWorkspaceSelector } from "./workspace-selector.ts";
@@ -230,24 +229,25 @@ async function matchAndUpsertBrowserTeam(input: {
     }
   }
 
-  const auth: SlackAuth = {
-    auth_type: "browser",
-    xoxc_token: chosen.token,
-    xoxd_cookie: cookieD,
-  };
   const workspaceUrl = normalizeUrl(chosen.url);
-  await upsertWorkspace({
-    workspace_url: workspaceUrl,
-    workspace_name: chosen.name,
-    auth: {
-      auth_type: "browser",
-      xoxc_token: chosen.token,
-      xoxd_cookie: cookieD,
+  const [imported] = await upsertWorkspaces([
+    {
+      workspace_url: workspaceUrl,
+      workspace_name: chosen.name,
+      auth: {
+        auth_type: "browser",
+        xoxc_token: chosen.token,
+        xoxd_cookie: cookieD,
+      },
     },
-  });
+  ]);
+  const workspace = imported ?? (await resolveWorkspaceForUrl(workspaceUrl));
+  if (!workspace) {
+    return null;
+  }
   return {
-    client: new SlackApiClient(auth, { workspaceUrl }),
-    auth,
+    client: new SlackApiClient(workspace.auth, { workspaceUrl }),
+    auth: workspace.auth,
     workspace_url: workspaceUrl,
   };
 }
